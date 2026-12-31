@@ -9,7 +9,9 @@ schema version and what a fork must change.
   with `engines.node` in the `package.json` of the code that they build. If `engines.node`
   needs a newer Node, they use the lowest newer major version that fits. Before, each sync
   failed after upstream raised its minimum Node version, until someone changed `fork.yml`.
-- They never use an older Node than the default.
+- If `engines.node` sets a minimum inside the default, such as `>=22.12.0` for `22`, they use
+  the default from that minimum up.
+- They never use an older Node than the default, and ignore an upper limit inside it.
 - Without `engines.node`, the default applies. It also applies if one of the two values is not
   a version range. For example, `node: lts/*` is never compared with `engines.node`.
 

@@ -22,10 +22,10 @@ picks() {
     picks 22 '<22.5.0 || >=22.5.0' 22
 }
 
-@test "narrows the default when a part of it fits" {
+@test "raises the start of the default to the minimum in engines" {
     picks 22 '>=22.12.0' '>=22.12.0 <23.0.0'
     picks 24 '^24.24.0' '>=24.24.0 <25.0.0'
-    picks 22 '<22.5.0' '>=22.0.0 <22.5.0'
+    picks 22 '22.3.x || >=22.12.0' '>=22.12.0 <23.0.0'
 }
 
 @test "takes the lowest newer major version that fits when engines needs a newer Node" {
@@ -40,6 +40,10 @@ picks() {
 
 @test "never picks an older Node than the default" {
     picks 22 16.x 22
+    picks 22 '<22.5.0' 22
+    picks 22 22.0.0 22
+    picks 22 '>=18 <=22.11.0' 22
+    picks 22 '>=22.5.0 <=22.11.0' '>=22.5.0 <23.0.0'
     picks 24 '^18.0.0 || ^20.0.0 || ^22.0.0' 24
     picks 24 '>=18 <22.5.0' 24
     picks 24 '18.2.0 - 20.4.1' 24
@@ -88,19 +92,42 @@ picks() {
     done
 }
 
-@test "keeps the default when package.json is a device or engines.node is too long" {
-    ln -s /dev/zero package.json
-    "$BIN/node-version" 22 package.json >out &
+# A read of a named pipe waits until someone writes to it, like a read of a
+# device that never ends. The write below ends the wait if the script does read it.
+@test "keeps the default when package.json is not a regular file" {
+    mkfifo package.json
+    "$BIN/node-version" 22 package.json >out 3>&- &
     pid=$!
     for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-    if kill "$pid" 2>/dev/null; then echo "still running after 5 seconds"; false; fi
+    if kill -0 "$pid" 2>/dev/null; then
+        : >package.json
+        echo "still running after 5 seconds"
+        false
+    fi
     [ "$(cat out)" = 22 ]
+}
 
-    rm package.json
+@test "keeps the default when engines.node is too long" {
     { printf '{"engines": {"node": ">=24'; head -c 2000000 /dev/zero | tr '\0' ' '; printf '"}}'; } >package.json
     run "$BIN/node-version" 22 package.json
     [ "$status" -eq 0 ]
     [ "$output" = 22 ]
+}
+
+@test "each workflow sets up the Node version that the script picks" {
+    for name in sync check release; do
+        file="$BATS_TEST_DIRNAME/../.github/workflows/$name.yml"
+        echo "$name.yml"
+        [ "$(yq -r '.jobs[].steps[] | select(.uses // "" | test("^actions/setup-node@")) | .with["node-version"]' "$file")" = \
+            '${{ steps.node.outputs.version }}' ]
+        [ "$(yq -r '.jobs[].steps[] | select(.id == "node") | .env.NODE' "$file")" = \
+            '${{ steps.config.outputs.node }}' ]
+        printf '{"engines": {"node": ">=24.24.0"}}' >package.json
+        script="$(yq -r '.jobs[].steps[] | select(.id == "node") | .run' "$file")"
+        : >output
+        NODE=22 GITHUB_OUTPUT=output bash -e -c "${script//..\/kit\/bin/$BIN}"
+        [ "$(cat output)" = 'version=>=24.24.0 <25.0.0' ]
+    done
 }
 
 @test "a wrong number of arguments exits 2" {
