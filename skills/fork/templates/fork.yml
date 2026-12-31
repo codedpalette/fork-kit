@@ -9,7 +9,7 @@ upstream: {{upstream}}
 mirror: {{mirror}}
 # Our default branch: upstream plus our patches
 trunk: {{trunk}}
-# setup-node version for verify and build
+# Default Node version for verify and build. engines in package.json can change it
 node: {{node}}
 sync:
   # release | tag | tip

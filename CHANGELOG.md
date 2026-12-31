@@ -3,6 +3,18 @@
 The skill's `upgrade` mode reads this file. Each entry names the kit version, the `fork.yml`
 schema version and what a fork must change.
 
+## kit v1 update: Node version from upstream's engines (schema 1, unchanged)
+
+- `node` in `fork.yml` is now the default. The sync, the PR check and the release compare it
+  with `engines.node` in the `package.json` of the code that they build. If `engines.node`
+  needs a newer Node, they use the lowest newer major version that fits. Before, each sync
+  failed after upstream raised its minimum Node version, until someone changed `fork.yml`.
+- They never use an older Node than the default.
+- Without `engines.node`, the default applies. It also applies if one of the two values is not
+  a version range. For example, `node: lts/*` is never compared with `engines.node`.
+
+No change in the forks is needed.
+
 ## kit v1 update: the sync and the PR check build (schema 1, unchanged)
 
 - The sync writes `release.stamp` with the version that the release will publish, then runs

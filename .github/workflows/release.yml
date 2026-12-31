@@ -174,10 +174,23 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: ../kit/bin/stamp-files "$VERSION" "$STAMP"
 
+      # The same choice as in the sync, which verified this code.
+      - name: Pick the Node version
+        id: node
+        working-directory: fork
+        env:
+          NODE: ${{ steps.config.outputs.node }}
+        run: |
+          version="$(../kit/bin/node-version "$NODE" package.json)"
+          if [ "$version" != "$NODE" ]; then
+            echo "::notice::Using Node $version, because of engines in package.json. fork.yml says $NODE."
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ steps.config.outputs.node }}
+          node-version: ${{ steps.node.outputs.version }}
 
       - name: Verify
         working-directory: fork

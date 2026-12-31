@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+#
+# Print the Node version to set up for a build, as actions/setup-node reads it.
+#
+#   node-version <default> <package.json>     e.g. node-version 22 package.json
+#
+# <default> is node from fork.yml. The script compares it with engines.node in
+# the package.json of the code that the job builds:
+#
+#   all of the default fits      the default, unchanged
+#   a part of the default fits   that part, e.g. >=22.12.0 <23.0.0
+#   engines needs a newer Node   the lowest newer major version that fits
+#   engines needs an older Node  the default, unchanged
+#
+# It never picks an older Node than the default: npm only warns about engines,
+# so upstream can leave an old value there while its code runs on a newer Node.
+#
+# It also prints the default if package.json has no engines.node, or if either
+# value is not a version range that it can read, for example lts/*.
+#
+# engines.node is upstream's text, and the result goes to $GITHUB_OUTPUT. So the
+# script prints only the default, or a range built from the numbers it read.
+
+set -euo pipefail
+
+[ $# -eq 2 ] || { echo "usage: ${0##*/} <default> <package.json>" >&2; exit 2; }
+default="$1" file="$2"
+
+# Upstream controls the file. It can be a link to a device that never ends, or
+# hold a value that is too long to pass on. Neither is a usable range.
+engines=''
+if [ -f "$file" ]; then
+    engines="$(jq -r '.engines.node | strings | select(length <= 200)' "$file" 2>/dev/null)" || engines=''
+fi
+
+# A version is [major, minor, patch], and an interval is [from, to]: every
+# version v with from <= v < to. A range is a list of intervals. jq compares
+# arrays item by item, so < and max order versions correctly.
+jq -nr --arg default "$default" --arg engines "$engines" '
+    def endless: [infinite, 0, 0];
+
+    # 24, 24.x or v24.24.0 as three items, null for each part that is not set.
+    # A prerelease counts as its release.
+    def parts:
+        "([0-9]{1,5}|[xX*])" as $n
+        | if test("^v?\($n)(\\.\($n)(\\.\($n)([-+][0-9A-Za-z.+-]+)?)?)?$") then
+            ltrimstr("v") | sub("[-+].*$"; "") | split(".")
+            | map(if test("^[0-9]+$") then tonumber else null end)
+            | if .[0] == null then [null, null, null]
+              elif .[1] == null then [.[0], null, null]
+              else [.[0], .[1], .[2]] end
+        else error("not a version") end;
+
+    # The first version that the parts cover, and the first one after them.
+    def first_in: map(. // 0);
+    def first_after:
+        if .[0] == null then endless
+        elif .[1] == null then [.[0] + 1, 0, 0]
+        elif .[2] == null then [.[0], .[1] + 1, 0]
+        else [.[0], .[1], .[2] + 1] end;
+
+    def comparator:
+        capture("^(?<op>>=|<=|>|<|=|\\^|~)?(?<version>.*)$") as {$op, $version}
+        | ($version | parts)
+        | if .[0] == null then [[0, 0, 0], endless]
+          elif $op == ">=" then [first_in, endless]
+          elif $op == ">" then [first_after, endless]
+          elif $op == "<=" then [[0, 0, 0], first_after]
+          elif $op == "<" then [[0, 0, 0], first_in]
+          elif $op == "^" then [first_in, [.[0] + 1, 0, 0]]
+          elif $op == "~" then [first_in, (.[2] = null | first_after)]
+          else [first_in, first_after] end;
+
+    def overlap($a; $b): [([$a[0], $b[0]] | max), ([$a[1], $b[1]] | min)];
+
+    # Join intervals that overlap or touch, so that each one stands alone.
+    def joined:
+        reduce sort[] as $next ([];
+            if . != [] and $next[0] <= .[-1][1]
+            then .[-1][1] = ([.[-1][1], $next[1]] | max)
+            else . + [$next] end);
+
+    def intervals:
+        split("||")
+        | map(
+            sub("^\\s+"; "") | sub("\\s+$"; "")
+            | if test("^\\S+\\s+-\\s+\\S+$") then
+                [splits("\\s+-\\s+") | parts] | [(.[0] | first_in), (.[1] | first_after)]
+              else
+                gsub("(?<op>[<>=^~])\\s+"; .op)
+                | reduce (splits("\\s+") | select(. != "") | comparator) as $next
+                    ([[0, 0, 0], endless]; overlap(.; $next))
+              end)
+        | map(select(.[0] < .[1])) | joined;
+
+    def text:
+        ">=" + (.[0] | join("."))
+        + if .[1] == endless then "" else " <" + (.[1] | join(".")) end;
+
+    def pick:
+        ($default | intervals) as $wanted
+        | ($engines | intervals) as $allowed
+        | [$wanted[] as $w | $allowed[] as $a | overlap($w; $a) | select(.[0] < .[1])] as $both
+        | [$allowed[] | select(.[0] > ($wanted | max)[0])] as $newer
+        | if $wanted == [] or $both == $wanted then $default
+          elif $both != [] then $both | max | text
+          elif $newer != [] then
+            $newer | min | overlap(.; [[0, 0, 0], [.[0][0] + 1, 0, 0]]) | text
+          else $default end;
+
+    if $engines == "" then $default else (try pick catch $default) end'
