@@ -126,7 +126,7 @@ Each persistent fork holds `.github/fork.yml` on its trunk. Schema 1:
 | `upstream` | `owner/name` of the upstream repository |
 | `mirror` | Upstream's default branch. The fork keeps no copy of it. |
 | `trunk` | The fork's default branch: upstream plus the fork's patches |
-| `node` | Node version for verify and build |
+| `node` | Default Node version for verify and build. If `engines.node` in the `package.json` of the code sets a minimum inside it, such as `>=22.12.0` for `22`, the workflows use the default from that minimum up. If `engines.node` needs a newer Node, they use the lowest newer major version that fits. They never use an older Node than the default. Without `engines.node`, they use the default. An alias such as `lts/*` is never compared with `engines.node`. |
 | `sync.source` | How upstream marks a release: `release` or `tag`, or `tip`. With `tip`, sync merges the upstream branch and nothing releases automatically. |
 | `sync.tag-prefix` | Text before the version in upstream's release tags, for example `release-` in `release-1.2.3`. The fork's versions leave it out: `1.2.3-patched.1`. Empty for plain tags such as `1.2.3` or `v1.2.3`. |
 | `sync.verify` | Command that must pass before a sync pushes, and on every PR into the trunk. The skill copies it from upstream's CI. |
@@ -142,6 +142,10 @@ Each persistent fork holds `.github/fork.yml` on its trunk. Schema 1:
 The workflows set up only Node. For a project in another language, `verify` and `build` run
 with the toolchains that the GitHub runner image preinstalls, at unpinned versions. The skill
 warns about this before it creates or adopts such a fork.
+
+The workflows read a new Node version only from `engines.node`. If upstream needs a newer Node
+but does not say so there, verify fails and the sync pushes nothing. Then change `node` in
+`fork.yml` by hand.
 
 ## How changes reach the forks
 

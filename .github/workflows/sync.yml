@@ -204,11 +204,26 @@ jobs:
           echo "::notice::Stamping $version, the version the release will publish."
           ../kit/bin/stamp-files "$version" "$STAMP"
 
+      # From the merged package.json, not the trunk's: upstream can raise its
+      # minimum Node version in the release that this run merges.
+      - name: Pick the Node version
+        id: node
+        if: steps.merge.outputs.result == 'merged'
+        working-directory: fork
+        env:
+          NODE: ${{ steps.config.outputs.node }}
+        run: |
+          version="$(../kit/bin/node-version "$NODE" package.json)"
+          if [ "$version" != "$NODE" ]; then
+            echo "::notice::Using Node $version, because of engines in package.json. fork.yml says $NODE."
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
       - name: Set up Node
         if: steps.merge.outputs.result == 'merged'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ steps.config.outputs.node }}
+          node-version: ${{ steps.node.outputs.version }}
 
       - name: Verify the merge
         if: steps.merge.outputs.result == 'merged'
